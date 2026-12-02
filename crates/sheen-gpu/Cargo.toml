@@ -13,4 +13,4 @@ naga = { version = "30", features = ["wgsl-in"] }
 # Declared once at workspace level because the feature set is fixed.
 wgpu.workspace = true
 png = "0.18"
-pollster = "0.4"
+pollster = "1.0"
