@@ -223,26 +223,68 @@ pub struct OpenAiClient {
     timeout: std::time::Duration,
 }
 
+/// LLM connection settings, either from the environment or the desktop app's
+/// saved configuration.
+#[derive(Debug, Clone)]
+pub struct LlmConfig {
+    pub api_key: String,
+    pub base_url: String,
+    pub model: String,
+    pub timeout_secs: u64,
+}
+
+impl LlmConfig {
+    /// Read `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` from the environment.
+    #[must_use]
+    pub fn from_env() -> Option<Self> {
+        let api_key = std::env::var("LLM_API_KEY")
+            .ok()
+            .filter(|key| !key.trim().is_empty())?;
+        Some(Self {
+            api_key,
+            base_url: std::env::var("LLM_BASE_URL")
+                .unwrap_or_else(|_| "https://api.openai.com/v1".to_owned()),
+            model: std::env::var("LLM_MODEL").unwrap_or_else(|_| "gpt-4o-mini".to_owned()),
+            timeout_secs: std::env::var("SHEEN_LLM_TIMEOUT")
+                .ok()
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .unwrap_or(60),
+        })
+    }
+}
+
 impl OpenAiClient {
+    /// Build from an explicit config, or `None` when the key is empty.
+    #[must_use]
+    pub fn from_config(config: &LlmConfig) -> Option<Self> {
+        let key = config.api_key.trim();
+        if key.is_empty() {
+            return None;
+        }
+        let base = config.base_url.trim();
+        let base = if base.is_empty() {
+            "https://api.openai.com/v1"
+        } else {
+            base
+        };
+        let model = config.model.trim();
+        let model = if model.is_empty() {
+            "gpt-4o-mini"
+        } else {
+            model
+        };
+        Some(Self {
+            key: key.to_owned(),
+            base: base.to_owned(),
+            model: model.to_owned(),
+            timeout: std::time::Duration::from_secs(config.timeout_secs.max(1)),
+        })
+    }
+
     /// Build from the environment, or `None` when no key is configured.
     #[must_use]
     pub fn from_env() -> Option<Self> {
-        let key = std::env::var("LLM_API_KEY")
-            .ok()
-            .filter(|k| !k.trim().is_empty())?;
-        let base = std::env::var("LLM_BASE_URL")
-            .unwrap_or_else(|_| "https://api.openai.com/v1".to_owned());
-        let model = std::env::var("LLM_MODEL").unwrap_or_else(|_| "gpt-4o-mini".to_owned());
-        let seconds = std::env::var("SHEEN_LLM_TIMEOUT")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(60);
-        Some(Self {
-            key,
-            base,
-            model,
-            timeout: std::time::Duration::from_secs(seconds),
-        })
+        Self::from_config(&LlmConfig::from_env()?)
     }
 }
 

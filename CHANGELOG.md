@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-02
+
+### Added
+
+- `sheen-studio`: a Tauri 2 desktop app with a React + Vite UI. Every action is
+  a Tauri IPC command that shells out to `sheen --json`; double-clicking the
+  executable opens the Studio with no browser, no address bar and no token to
+  copy. It finds `sheen.exe` next to itself or on `PATH`.
+- Studio settings page for LLM generation: Base URL and Model live in
+  `%APPDATA%\Sheen Studio\config.json`, the API key lives in the Windows
+  Credential Manager, and a connection test is included. `generate_effect` uses
+  the saved settings instead of requiring `LLM_*` environment variables.
+
+### Changed
+
+- `sheen-service` is now a library (`sheen_service`) plus a thin binary. The
+  accept loop runs on a detached thread, so a native window can own the event
+  loop while the same routes serve the web UI.
+
 ## [0.1.2] - 2026-12-02
 
 ### Fixed

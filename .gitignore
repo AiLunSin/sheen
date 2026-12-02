@@ -3,6 +3,14 @@
 *.pdb
 *.log
 
+# Studio UI dependencies and build output
+crates/sheen-studio/ui/node_modules/
+crates/sheen-studio/ui/dist/
+crates/sheen-studio/gen/
+
+# Packaged release archives
+dist-packages/
+
 # Local preview output
 out/
 preview-*.png

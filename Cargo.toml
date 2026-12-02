@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/sheen-core", "crates/sheen-gpu", "crates/sheen-app", "crates/sheen-win", "crates/sheen-mcp", "crates/sheen-service", "crates/sheen-gui"]
+members = ["crates/sheen-core", "crates/sheen-gpu", "crates/sheen-app", "crates/sheen-win", "crates/sheen-mcp", "crates/sheen-service", "crates/sheen-gui", "crates/sheen-studio"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 license = "MIT"
 

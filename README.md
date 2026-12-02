@@ -79,6 +79,8 @@ sheen preview wipe --every 2 --frames 90 --size 640x360 --cursor 0.5,0.5 --click
 - Stable JSON output and exit codes on every command
 - MCP server and a local web UI built on the same CLI contract
 - Hot reload with `run --watch`
+- `sheen-studio`: a Tauri 2 desktop app (React + Vite) over the same CLI
+  contract, opened by double-click with no browser and no token to copy
 
 ## Requirements
 
@@ -107,7 +109,41 @@ The binary is `target/release/sheen.exe`. To put it on `PATH`:
 cargo install --path crates/sheen-app
 ```
 
-The optional MCP server and web UI are separate binaries:
+### Native window
+
+`sheen-studio` is a Tauri 2 desktop app. The UI is React + Vite, and every
+action is a Tauri IPC command that shells out to `sheen --json`. Double-click
+the executable and the Studio is there: no browser, no address bar, no token to
+copy.
+
+Build the UI once, then the app (the `ui/dist` bundle is embedded at compile
+time):
+
+```console
+cd crates/sheen-studio/ui
+npm install
+npm run build
+cd -
+cargo build --release -p sheen-app -p sheen-studio
+```
+
+To put both binaries on `PATH`:
+
+```console
+cargo install --path crates/sheen-app
+cargo install --path crates/sheen-studio
+```
+
+`sheen-studio.exe` locates `sheen.exe` next to itself, then on `PATH`, so
+install both. The window requires the Microsoft Edge WebView2 Runtime, which
+ships with Windows 10 and 11.
+
+LLM generation is configured in the app's **设置** page. Base URL and Model are
+written to `%APPDATA%\Sheen Studio\config.json`; the API key goes to the
+Windows Credential Manager (`sheen-studio/llm-api-key`) and is never written to
+the config file. The page also offers a connection test.
+
+The optional MCP server and the browser-served web UI are separate binaries:
 
 ```console
 cargo build --release -p sheen-mcp -p sheen-service
@@ -289,7 +325,8 @@ sheen-app (bin: sheen)
 
 sheen-mcp      JSON-RPC over stdio, shells out to `sheen --json`
 sheen-service  local HTTP server, shells out to `sheen --json`
-sheen-gui      static HTML/CSS/JS served by sheen-service
+sheen-gui      static HTML/CSS/JS served by sheen-service (browser UI)
+sheen-studio   Tauri 2 app: React UI, IPC calls to `sheen --json`
 ```
 
 | Crate | Responsibility |
@@ -301,9 +338,11 @@ sheen-gui      static HTML/CSS/JS served by sheen-service
 | `sheen-mcp` | MCP server wrapping the CLI. |
 | `sheen-service` | HTTP API for the web UI. |
 | `sheen-gui` | Static assets embedded into `sheen-service`. |
+| `sheen-studio` | Tauri 2 desktop app: React/Vite UI over Tauri IPC commands that shell out to the CLI. |
 
 Dependencies: [wgpu](https://wgpu.rs) and [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga),
 the [`windows`](https://github.com/microsoft/windows-rs) crate, `png`, `tiny_http` and `serde_json`.
+The desktop app adds [Tauri 2](https://tauri.app), React and Vite.
 
 A deeper description of the pipeline, window setup and threading is in
 [docs/architecture.md](docs/architecture.md).
