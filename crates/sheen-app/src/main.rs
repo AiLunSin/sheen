@@ -85,6 +85,7 @@ RUN OPTIONS:
 
 FLAGS:
     --json              Emit JSON instead of text. Same data, stable shape.
+    --version, -V       Print the version and exit.
 
 EXIT CODES:
     0  success
@@ -104,6 +105,16 @@ EXAMPLES:
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let json_mode = argv.iter().any(|a| a == "--json");
+
+    if argv.iter().any(|a| a == "--version" || a == "-V") {
+        if json_mode {
+            emit(&json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }));
+        } else {
+            println!("sheen {}", env!("CARGO_PKG_VERSION"));
+        }
+        return ExitCode::from(EXIT_OK);
+    }
+
     let positional: Vec<&str> = argv
         .iter()
         .filter(|a| !a.starts_with('-'))
