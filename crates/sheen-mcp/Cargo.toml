@@ -1,0 +1,13 @@
+[package]
+name = "sheen-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MCP (JSON-RPC over stdio) server for the sheen CLI"
+
+[[bin]]
+name = "sheen-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

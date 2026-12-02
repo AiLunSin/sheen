@@ -1,0 +1,10 @@
+{
+  "id": "mist",
+  "graph": "refractive",
+  "name": "Mist",
+  "description": "Condensation on glass, sharp where it is thin and smeared where it is thick. Uses the blurred desktop texture on binding 3.",
+  "params": [
+    { "key": "density", "label": "Density", "kind": { "type": "float", "min": 0.0, "max": 1.0 }, "default": 0.62 },
+    { "key": "warmth",  "label": "Warmth",  "kind": { "type": "float", "min": 0.0, "max": 1.0 }, "default": 0.25 }
+  ]
+}

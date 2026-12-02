@@ -1,0 +1,11 @@
+{
+  "id": "rain",
+  "graph": "refractive",
+  "name": "Rain",
+  "description": "Glass droplets that refract the desktop, in two layers drifting at different speeds.",
+  "params": [
+    { "key": "intensity",  "label": "Intensity",   "kind": { "type": "float", "min": 0.0, "max": 1.0 }, "default": 0.55 },
+    { "key": "speed",      "label": "Fall speed",  "kind": { "type": "float", "min": 0.0, "max": 3.0 }, "default": 0.4 },
+    { "key": "refraction", "label": "Refraction",  "kind": { "type": "float", "min": 0.0, "max": 2.0 }, "default": 0.8 }
+  ]
+}

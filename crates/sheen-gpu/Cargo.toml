@@ -1,0 +1,16 @@
+[package]
+name = "sheen-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless wgpu renderer and WGSL checker for Sheen effects"
+
+[dependencies]
+sheen-core.workspace = true
+# Shader validation must work without a GPU, so naga is a direct dependency
+# rather than something reached through wgpu.
+naga = { version = "30", features = ["wgsl-in"] }
+# Declared once at workspace level because the feature set is fixed.
+wgpu.workspace = true
+png = "0.18"
+pollster = "0.4"

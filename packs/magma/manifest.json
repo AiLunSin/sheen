@@ -1,0 +1,10 @@
+{
+  "id": "magma",
+  "graph": "emissive",
+  "name": "Magma",
+  "description": "A slowly drifting Voronoi field with glowing cracks.",
+  "params": [
+    { "key": "heat",   "label": "Heat",   "kind": { "type": "float", "min": 0.0, "max": 2.0 }, "default": 1.0 },
+    { "key": "spread", "label": "Spread", "kind": { "type": "float", "min": 0.5, "max": 4.0 }, "default": 1.0 }
+  ]
+}

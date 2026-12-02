@@ -1,0 +1,18 @@
+[package]
+name = "sheen-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sheen desktop runtime and CLI"
+
+[[bin]]
+name = "sheen"
+path = "src/main.rs"
+
+[dependencies]
+sheen-core.workspace = true
+sheen-gpu.workspace = true
+# `run` needs the Windows overlay; the renderer itself is D3D12-only.
+sheen-win.workspace = true
+serde_json = { version = "1", features = ["preserve_order"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

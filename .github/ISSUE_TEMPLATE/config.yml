@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or usage help
+    url: https://github.com/AiLunSin/sheen/blob/main/docs/cli.md
+    about: Check the command reference and the troubleshooting section first.

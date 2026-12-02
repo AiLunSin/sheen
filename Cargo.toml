@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/sheen-core", "crates/sheen-gpu", "crates/sheen-app", "crates/sheen-win", "crates/sheen-mcp", "crates/sheen-service", "crates/sheen-gui"]
+
+[workspace.package]
+version = "0.1.1"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+sheen-core = { path = "crates/sheen-core" }
+sheen-gpu = { path = "crates/sheen-gpu" }
+sheen-win = { path = "crates/sheen-win" }
+# Direct3D 12 only. wgpu's default features include a GLES backend whose build
+# script needs a real WGL context, which fails in headless sessions.
+wgpu = { version = "30", default-features = false, features = [
+    "std",
+    "dx12",
+    "wgsl",
+    "parking_lot",
+] }

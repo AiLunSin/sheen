@@ -1,0 +1,62 @@
+name: Bug report
+description: Report a reproducible problem with the CLI, the overlay or a pack.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing, run the failing command with `--json` and include the
+        output. Do not include screenshots of your desktop.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `sheen schema --json` → `version`, or the commit hash.
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 23H2 (build 22631)
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver
+      placeholder: NVIDIA RTX 4060, driver 566.36
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and output
+      description: The exact command, plus the `--json` output.
+      render: console
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: pack
+    attributes:
+      label: Minimal pack
+      description: If the bug involves an effect, paste `manifest.json` and `effect.wgsl`.
+      render: json
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional context
+      description: Anything else that helps reproduce the problem.

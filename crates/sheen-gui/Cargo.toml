@@ -1,0 +1,11 @@
+[package]
+name = "sheen-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Static web assets for the Sheen GUI; served by sheen-service"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

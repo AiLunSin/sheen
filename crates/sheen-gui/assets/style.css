@@ -1,0 +1,26 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.5 system-ui, "Segoe UI", sans-serif; background: #14161c; color: #e6e8ee; }
+header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px; border-bottom: 1px solid #2a2f3a; }
+header h1 { font-size: 18px; margin: 0; letter-spacing: .5px; }
+.muted { color: #8b93a2; }
+main { display: flex; gap: 16px; padding: 16px; align-items: flex-start; }
+.col { display: flex; flex-direction: column; gap: 10px; min-width: 220px; }
+.col.grow { flex: 1; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #9aa4b5; margin: 0; }
+ul#effects { list-style: none; margin: 0; padding: 0; border: 1px solid #2a2f3a; border-radius: 8px; overflow: hidden; }
+ul#effects li { padding: 8px 10px; cursor: pointer; border-bottom: 1px solid #22262f; }
+ul#effects li:hover { background: #1c2129; }
+ul#effects li.sel { background: #24314a; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+select, textarea, button { background: #1c2129; color: #e6e8ee; border: 1px solid #2a2f3a; border-radius: 6px; padding: 6px 8px; font: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: 8px; }
+#frame { max-width: 100%; border-radius: 8px; border: 1px solid #2a2f3a; background: #0e1014; min-height: 120px; }
+.log { flex: 1; background: #0e1014; border: 1px solid #2a2f3a; border-radius: 8px; padding: 10px; max-height: 260px; overflow: auto; white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+textarea { resize: vertical; }.form { display: flex; flex-direction: column; gap: 8px; border: 1px solid #2a2f3a; border-radius: 8px; padding: 10px; min-height: 40px; }
+.prow { display: flex; align-items: center; gap: 8px; }
+.prow label { flex: 0 0 130px; color: #9aa4b5; font-size: 12px; }
+.prow input[type="range"] { flex: 1; }
+.prow .val { width: 44px; text-align: right; font-family: ui-monospace, monospace; font-size: 12px; color: #cfd6e2; }

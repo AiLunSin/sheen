@@ -1,0 +1,11 @@
+{
+  "id": "wipe",
+  "graph": "feedback",
+  "name": "Wipe",
+  "description": "Fog you can wipe away. The clear patch slowly refogs; cursor and clicks arrive from the host.",
+  "params": [
+    { "key": "fog",    "label": "Fog",    "kind": { "type": "float", "min": 0.0,  "max": 1.0 }, "default": 0.85 },
+    { "key": "radius", "label": "Brush",  "kind": { "type": "float", "min": 0.02, "max": 0.5 }, "default": 0.14 },
+    { "key": "regrow", "label": "Refog",  "kind": { "type": "float", "min": 0.0,  "max": 0.5 }, "default": 0.05 }
+  ]
+}

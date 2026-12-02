@@ -1,0 +1,41 @@
+name: Feature request
+description: Propose a capability the current pack format or CLI cannot express.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do that Sheen does not support?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The behaviour or API you would like. Include a manifest fragment if relevant.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you tried, or other designs you rejected.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Pack format
+        - CLI
+        - Renderer
+        - Overlay / placement
+        - Multi-window
+        - MCP / HTTP API
+        - Documentation
+        - Other
+    validations:
+      required: true

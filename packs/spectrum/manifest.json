@@ -1,0 +1,20 @@
+{
+  "id": "spectrum",
+  "name": "Spectrum",
+  "description": "Test pack for color and enum parameters.",
+  "graph": "additive",
+  "params": [
+    {
+      "key": "tint",
+      "label": "Tint",
+      "kind": { "type": "color" },
+      "default": [0.25, 0.6, 1.0, 1.0]
+    },
+    {
+      "key": "mode",
+      "label": "Mode",
+      "kind": { "type": "enum", "options": ["bars", "rings"] },
+      "default": "bars"
+    }
+  ]
+}

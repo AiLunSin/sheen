@@ -1,0 +1,16 @@
+[package]
+name = "sheen-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local HTTP service exposing the sheen CLI to the GUI"
+
+[[bin]]
+name = "sheen-service"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+tiny_http = "0.12"
+ureq = "2"
+sheen-gui = { path = "../sheen-gui" }

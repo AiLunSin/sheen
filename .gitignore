@@ -1,0 +1,21 @@
+/target
+**/*.rs.bk
+*.pdb
+*.log
+
+# Local preview output
+out/
+preview-*.png
+frame-*.png
+
+# Editor and tool state
+.trae/
+.codeartsdoer/
+.security/
+.workbuddy/
+.vscode/
+.idea/
+
+# OS junk
+.DS_Store
+Thumbs.db

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sheen Studio</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header>
+    <h1>Sheen Studio</h1>
+    <span id="status" class="muted">connecting…</span>
+  </header>
+  <main>
+    <section class="col">
+      <h2>效果包</h2>
+      <ul id="effects"></ul>
+      <div class="field">
+        <label for="placement">层级 placement</label>
+        <select id="placement">
+          <option value="above_windows">窗口之上 (above_windows)</option>
+          <option value="below_windows">窗口之下 (below_windows · 近似)</option>
+          <option value="icon_above">图标之上 (icon_above · 近似)</option>
+          <option value="icon_below">图标之下 (icon_below · 近似)</option>
+        </select>
+      </div>
+      <div class="row">
+        <button id="preview" disabled>预览</button>
+        <button id="run" disabled>运行 2s</button>
+      </div>
+      <p class="muted" id="hint">选择左侧效果，然后预览或运行。</p>
+    </section>
+
+    <section class="col">
+      <h2>参数</h2>
+      <div id="form" class="form"><p class="muted">先选择一个效果。</p></div>
+      <div class="row">
+        <button id="save" disabled>保存默认值</button>
+        <button id="check" disabled>校验</button>
+      </div>
+    </section>
+
+    <section class="col grow">
+      <h2>预览</h2>
+      <img id="frame" alt="preview" />
+      <pre id="log" class="log">就绪。</pre>
+    </section>
+
+    <section class="col">
+      <h2>自然语言生成</h2>
+      <textarea id="prompt" rows="5" placeholder="例如：梦幻泡泡，缓慢漂浮、带彩虹折射"></textarea>
+      <button id="generate">生成</button>
+      <p class="muted">生成需要配置 LLM_* 环境变量；未配置会如实提示。</p>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
