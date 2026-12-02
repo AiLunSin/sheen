@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "sheen-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde_json",
  "sheen-core",
@@ -858,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "sheen-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -866,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "sheen-gpu"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "naga",
  "png",
@@ -877,18 +877,18 @@ dependencies = [
 
 [[package]]
 name = "sheen-gui"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "sheen-mcp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "sheen-service"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde_json",
  "sheen-gui",
@@ -898,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "sheen-win"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "png",
  "pollster",
