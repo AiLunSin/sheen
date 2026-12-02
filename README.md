@@ -9,10 +9,23 @@ file — that can be previewed to a PNG and then run live without recompiling.
 
 Sheen is pre-alpha. The pack format and CLI flags may change between releases.
 
+## Download (no build required)
+
+Grab `sheen-studio-lite-*.zip` from the
+**[latest release](https://github.com/AiLunSin/sheen/releases/latest)**. Unzip
+it and double-click `sheen-studio.exe` to open the Studio — no Rust, Node.js or
+command line needed.
+
+- Windows 10/11 (Microsoft Edge WebView2 Runtime usually ships with it).
+- Keep `sheen.exe` next to `sheen-studio.exe`; the zip already does this.
+
+Want the source and the prebuilt binaries? Use `sheen-studio-full-*.zip`.
+
 ![Four effects over a synthetic desktop: rain, wipe, magma and mist](docs/assets/hero.png)
 
 ## Contents
 
+- [Download](#download-no-build-required)
 - [How it works](#how-it-works)
 - [Demo](#demo)
 - [Features](#features)
