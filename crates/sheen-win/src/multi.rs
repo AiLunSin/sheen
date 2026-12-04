@@ -17,9 +17,9 @@
 //! * windows meet at seams, measured in physical pixels;
 //! * a region past the cap is not built, and `region_limit_exceeded` says so.
 //!
-//! What it does not do: resize a region window during a run. The geometry is
-//! fixed for the session, and the report says `resize_supported: false` rather
-//! than pretending otherwise.
+//! Resizing: [`MultiOverlay::resize`] rebuilds every region window, its surface
+//! and its renderer at a new frame size, so the report says
+//! `resize_supported: true` and a settled resize is applied once per drag.
 
 use std::time::{Duration, Instant};
 
@@ -73,7 +73,7 @@ pub struct MultiOutcome {
     pub fps_target: f64,
     /// Whether this run met [`Self::fps_target`].
     pub meets_fps_target: bool,
-    /// Region geometry is fixed for the session; a resize is not rebuilt.
+    /// Whether region windows can be rebuilt at a new geometry (they can).
     pub resize_supported: bool,
 }
 
@@ -223,6 +223,30 @@ impl MultiOverlay {
             origin,
             limit,
         })
+    }
+
+    /// Rebuild every region window, its surface and its renderer at a new frame
+    /// size and origin. This drops the old windows and recreates them, so it is a
+    /// coarse but correct resize (a brief flicker is possible). Call it when a
+    /// settled resize/DPI change arrives, not on every drag event.
+    ///
+    /// # Errors
+    /// Same stages as [`Self::build`]; on error the old windows are left as they
+    /// were, so the caller can keep rendering at the previous geometry.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resize(
+        &mut self,
+        instance: &wgpu::Instance,
+        effect: &Effect,
+        size: (u32, u32),
+        origin: (i32, i32),
+        desktop: &Rgba,
+        regions: &RegionConfig,
+        k_limit: usize,
+    ) -> Result<(), OverlayError> {
+        let rebuilt = Self::build(instance, effect, size, origin, desktop, regions, k_limit)?;
+        *self = rebuilt;
+        Ok(())
     }
 
     /// Windows actually built.
@@ -478,7 +502,7 @@ impl MultiOverlay {
             fps: measured,
             fps_target: FPS_TARGET,
             meets_fps_target: measured >= FPS_TARGET,
-            resize_supported: false,
+            resize_supported: true,
         }
     }
 
@@ -509,7 +533,7 @@ pub struct MultiRun<'a> {
 pub fn run(request: &MultiRun<'_>) -> Result<OverlayReport, OverlayError> {
     crate::overlay::reset_stop();
 
-    let (size, origin) = match request.size {
+    let (mut size, origin) = match request.size {
         Some((width, height)) => {
             let area = work_area()?;
             let x = area.0 + (area.2.saturating_sub(width) / 2) as i32;
@@ -567,6 +591,7 @@ pub fn run(request: &MultiRun<'_>) -> Result<OverlayReport, OverlayError> {
     let mut input_source = WinInput::new();
     let mut input_snapshot = InputSnapshot::new();
     let mut input_live = false;
+    let mut resize_error: Option<String> = None;
 
     while !crate::overlay::stop_requested() {
         if !multi.pump() {
@@ -575,6 +600,38 @@ pub fn run(request: &MultiRun<'_>) -> Result<OverlayReport, OverlayError> {
         if deadline.is_some_and(|at| Instant::now() >= at) {
             stopped = StopReason::Timeout;
             break;
+        }
+
+        // Apply a settled resize/DPI change before drawing this frame. The
+        // resize signal already collapses a burst of drag events to the newest
+        // size, so the whole group is rebuilt at most once per settled drag.
+        if let Some((new_size, _dpi)) = crate::window::take_resize()
+            && new_size != size
+        {
+            let resized;
+            let desktop_for_resize =
+                if request.desktop.width == new_size.0 && request.desktop.height == new_size.1 {
+                    request.desktop
+                } else {
+                    resized = request.desktop.resize(new_size.0, new_size.1);
+                    &resized
+                };
+            match multi.resize(
+                &instance,
+                request.effect,
+                new_size,
+                origin,
+                desktop_for_resize,
+                request.regions,
+                request.limit,
+            ) {
+                Ok(()) => {
+                    size = new_size;
+                    capture = needs_capture.then(|| DesktopCapture::new(size));
+                    resize_error = None;
+                }
+                Err(error) => resize_error = Some(error.to_string()),
+            }
         }
 
         let time = started.elapsed().as_secs_f32();
@@ -646,7 +703,7 @@ pub fn run(request: &MultiRun<'_>) -> Result<OverlayReport, OverlayError> {
         input_cursor,
         input_pressed,
         state_reset_on_resize: false,
-        resize_error: None,
+        resize_error,
         hot_reloads: 0,
         hot_reload_error: None,
         placement: None,
@@ -901,5 +958,54 @@ mod tests {
         // leaked the whole frame would make cross-band look done when it is not.
         assert_eq!(changed(32, 0, 64, 24), 0, "effect leaked above the regions");
         assert_eq!(changed(0, 24, 32, 48), 0, "effect leaked below the regions");
+    }
+
+    #[test]
+    fn composite_tracks_frame_size_across_resize() {
+        // Rebuilding at a new size must make the region geometry follow the new
+        // frame: the composite is exactly the new size and still carries effect
+        // pixels inside the (rescaled) region. This is the headless stand-in for
+        // `MultiOverlay::resize`, whose window rebuild needs a live desktop.
+        let registry = EffectRegistry::builtin();
+        let magma = registry.get("magma").expect("builtin");
+        let params = magma.default_params();
+        for (w, h) in [(48u32, 32u32), (96, 64)] {
+            let desktop = Rgba {
+                width: w,
+                height: h,
+                pixels: [10u8, 12, 16, 255].repeat((w * h) as usize),
+            };
+            let regions = config(vec![layer(
+                w / 4,
+                h / 4,
+                w / 2,
+                h / 2,
+                Some(ZOrder::AboveWindows),
+            )]);
+            let composite = match compose_regions(
+                magma,
+                &params,
+                1.0,
+                &InputState::idle(),
+                (w, h),
+                &desktop,
+                &regions,
+                4,
+            ) {
+                Ok(Some(image)) => image,
+                Ok(None) => return,
+                Err(error) => panic!("compose_regions failed: {error}"),
+            };
+            assert_eq!((composite.width, composite.height), (w, h));
+            let mut inside = 0u32;
+            for y in (h / 4)..(3 * h / 4) {
+                for x in (w / 4)..(3 * w / 4) {
+                    if composite.pixel(x, y) != desktop.pixel(x, y) {
+                        inside += 1;
+                    }
+                }
+            }
+            assert!(inside > 0, "region has no effect at {w}x{h}");
+        }
     }
 }

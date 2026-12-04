@@ -242,6 +242,10 @@ pub struct Renderer {
     present_crop: Option<sheen_core::RegionRect>,
     /// The combination `refract` pass, present only for packs that declared it.
     combo: Option<ComboState>,
+    /// The additive bloom pass, present only for emissive / bloom-declaring
+    /// packs. `None` leaves the frame untouched.
+    bloom: Option<BloomState>,
+
     targets: [wgpu::Texture; 2],
     views: [wgpu::TextureView; 2],
     /// Bind groups for the effect pass: one per parity, differing only in which
@@ -403,12 +407,19 @@ impl Renderer {
         // captured live rather than a still image.
         let declares_aux = declares(shader_info, 3);
         let (aux_texture, aux_view) = if declares_aux {
-            create_sampling_texture(
-                &device,
-                &queue,
-                &setup.desktop.box_blur((width / 160).max(2)),
-                "sheen.aux",
-            )
+            // Prefer the GPU separable blur (fast); fall back to the CPU box blur
+            // if the adapter cannot build the trivial pipeline. `desktop_view` is
+            // the binding-0 source, blurred at the desktop's own resolution.
+            let (dw, dh) = (setup.desktop.width, setup.desktop.height);
+            let radius = (dw / 160).max(2);
+            gpu_blur_aux(&device, &queue, &desktop_view, dw, dh, radius).unwrap_or_else(|| {
+                create_sampling_texture(
+                    &device,
+                    &queue,
+                    &setup.desktop.box_blur(radius),
+                    "sheen.aux",
+                )
+            })
         } else {
             placeholder(&device, &queue, "sheen.aux.unused")
         };
@@ -492,6 +503,14 @@ impl Renderer {
             });
         }
 
+        // Additive bloom: only for emissive / bloom-declaring packs. A failed
+        // pipeline build leaves `bloom` as `None`, so the frame is unchanged.
+        let bloom = bloom_threshold(setup.effect).and_then(|threshold| {
+            let bloom_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let state = build_bloom(&device, threshold);
+            pollster::block_on(bloom_scope.pop()).map_or(Some(state), |_err| None)
+        });
+
         let renderer = Self {
             device,
             queue,
@@ -504,6 +523,7 @@ impl Renderer {
             present_format,
             present_crop: setup.present_crop,
             combo,
+            bloom,
             targets,
             views,
             groups,
@@ -622,6 +642,12 @@ impl Renderer {
             pass.draw(0..3, 0..1);
         }
         self.queue.submit(Some(encoder.finish()));
+
+        // Additive bloom: add a glowing halo of the bright areas back onto the
+        // frame just written, before the optional combo pass samples it.
+        if self.bloom.is_some() {
+            run_bloom(self, write);
+        }
 
         // Combination `refract`: warp the desktop through the field the effect
         // just wrote (views[write]) into the combo texture that `present` samples.
@@ -928,9 +954,20 @@ impl Renderer {
         self.desktop_size = (frame.width, frame.height);
 
         if self.declares_aux {
-            let blurred = frame.box_blur((frame.width / 160).max(2));
-            let (aux_texture, aux_view) =
-                create_sampling_texture(&self.device, &self.queue, &blurred, "sheen.aux");
+            let (dw, dh) = (frame.width, frame.height);
+            let radius = (dw / 160).max(2);
+            let gpu = gpu_blur_aux(
+                &self.device,
+                &self.queue,
+                &self.desktop_view,
+                dw,
+                dh,
+                radius,
+            );
+            let (aux_texture, aux_view) = gpu.unwrap_or_else(|| {
+                let blurred = frame.box_blur(radius);
+                create_sampling_texture(&self.device, &self.queue, &blurred, "sheen.aux")
+            });
             self.aux_texture = aux_texture;
             self.aux_view = aux_view;
         }
@@ -1523,6 +1560,461 @@ fn placeholder(
 /// Row alignment for `copy_texture_to_buffer`.
 pub const fn align_to(value: u32, align: u32) -> u32 {
     value.div_ceil(align) * align
+}
+
+/// Separable-gaussian fragment shader for the binding-3 aux blur. Paired with
+/// [`FULLSCREEN_VS`], which supplies `@location(0)` uv.
+const BLUR_FS: &str = r"
+struct BlurU {
+    texel: vec2<f32>,
+    pad: vec2<f32>,
+};
+
+@group(0) @binding(0) var blur_samp: sampler;
+@group(0) @binding(1) var blur_tex: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> blur_u: BlurU;
+
+@fragment
+fn fs_blur(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    let center = textureSample(blur_tex, blur_samp, uv);
+    var rgb = center.rgb * 0.2270270270;
+    let o1 = blur_u.texel * 1.0;
+    let o2 = blur_u.texel * 2.0;
+    let o3 = blur_u.texel * 3.0;
+    let o4 = blur_u.texel * 4.0;
+    rgb = rgb + textureSample(blur_tex, blur_samp, uv + o1).rgb * 0.1945945946;
+    rgb = rgb + textureSample(blur_tex, blur_samp, uv - o1).rgb * 0.1945945946;
+    rgb = rgb + textureSample(blur_tex, blur_samp, uv + o2).rgb * 0.1216216216;
+    rgb = rgb + textureSample(blur_tex, blur_samp, uv - o2).rgb * 0.1216216216;
+    rgb = rgb + textureSample(blur_tex, blur_samp, uv + o3).rgb * 0.0540540541;
+    rgb = rgb + textureSample(blur_tex, blur_samp, uv - o3).rgb * 0.0540540541;
+    rgb = rgb + textureSample(blur_tex, blur_samp, uv + o4).rgb * 0.0162162162;
+    rgb = rgb + textureSample(blur_tex, blur_samp, uv - o4).rgb * 0.0162162162;
+    return vec4<f32>(rgb, center.a);
+}
+";
+
+/// The blur pass bind-group layout: sampler, source texture, direction uniform.
+fn blur_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("sheen.blur.layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            texture_entry(1),
+            uniform_entry(2),
+        ],
+    })
+}
+
+/// Build the blur pipeline (fullscreen triangle, one direction per pass).
+fn build_blur_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("sheen.blur"),
+        source: wgpu::ShaderSource::Wgsl(format!("{FULLSCREEN_VS}{BLUR_FS}").into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("sheen.blur.pipeline_layout"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sheen.blur.pipeline"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_blur"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: FRAME_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// One directional blur pass: draw a fullscreen triangle into `dst`, sampling
+/// `src`. `texel` is the per-tap uv step.
+#[allow(clippy::too_many_arguments)]
+fn blur_pass(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipeline: &wgpu::RenderPipeline,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    sampler: &wgpu::Sampler,
+    src: &wgpu::TextureView,
+    dst: &wgpu::TextureView,
+    texel: [f32; 2],
+) {
+    let bytes: Vec<u8> = [texel[0], texel[1], 0.0, 0.0]
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    queue.write_buffer(uniform, 0, &bytes);
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("sheen.blur.bindings"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(src),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: uniform.as_entire_binding(),
+            },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("sheen.blur.encoder"),
+    });
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("sheen.blur.pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: dst,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+    queue.submit(Some(encoder.finish()));
+}
+
+/// Blur `source` into a fresh aux texture on the GPU (separable gaussian, two
+/// passes). Returns `None` when the adapter cannot build the trivial pipeline, so
+/// the caller can fall back to the CPU box blur.
+fn gpu_blur_aux(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    source: &wgpu::TextureView,
+    width: u32,
+    height: u32,
+    radius: u32,
+) -> Option<(wgpu::Texture, wgpu::TextureView)> {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let layout = blur_layout(device);
+    let pipeline = build_blur_pipeline(device, &layout);
+    if pollster::block_on(scope.pop()).is_some() {
+        return None;
+    }
+
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("sheen.blur.sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("sheen.blur.uniform"),
+        size: 16,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+
+    let tmp = create_target(device, width, height, "sheen.blur.tmp");
+    let tmp_view = tmp.create_view(&wgpu::TextureViewDescriptor::default());
+    let aux = create_target(device, width, height, "sheen.aux");
+    let aux_view = aux.create_view(&wgpu::TextureViewDescriptor::default());
+
+    // Split the blur radius across the four gaussian taps on each side.
+    let step = (radius as f32) / 4.0;
+    let texel_h = [step / width as f32, 0.0];
+    let texel_v = [0.0, step / height as f32];
+    blur_pass(
+        device, queue, &pipeline, &layout, &uniform, &sampler, source, &tmp_view, texel_h,
+    );
+    blur_pass(
+        device, queue, &pipeline, &layout, &uniform, &sampler, &tmp_view, &aux_view, texel_v,
+    );
+    Some((aux, aux_view))
+}
+
+/// Additive bloom fragment shader: threshold the bright areas of the copied
+/// frame, spread them with a small weighted kernel, and add the result back.
+const BLOOM_FS: &str = r"
+struct BloomU {
+    texel: vec2<f32>,
+    threshold: f32,
+    intensity: f32,
+};
+@group(0) @binding(0) var b_samp: sampler;
+@group(0) @binding(1) var b_tex: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> b_u: BloomU;
+
+fn bright(c: vec3<f32>) -> vec3<f32> {
+    let lum = dot(c, vec3<f32>(0.299, 0.587, 0.114));
+    let k = max(lum - b_u.threshold, 0.0);
+    return c * k;
+}
+
+@fragment
+fn fs_bloom(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    let o = b_u.texel;
+    var acc = bright(textureSample(b_tex, b_samp, uv).rgb) * 0.25;
+    acc = acc + bright(textureSample(b_tex, b_samp, uv + vec2<f32>(o.x, 0.0)).rgb) * 0.125;
+    acc = acc + bright(textureSample(b_tex, b_samp, uv - vec2<f32>(o.x, 0.0)).rgb) * 0.125;
+    acc = acc + bright(textureSample(b_tex, b_samp, uv + vec2<f32>(0.0, o.y)).rgb) * 0.125;
+    acc = acc + bright(textureSample(b_tex, b_samp, uv - vec2<f32>(0.0, o.y)).rgb) * 0.125;
+    acc = acc + bright(textureSample(b_tex, b_samp, uv + o).rgb) * 0.0625;
+    acc = acc + bright(textureSample(b_tex, b_samp, uv - o).rgb) * 0.0625;
+    acc = acc + bright(textureSample(b_tex, b_samp, uv + vec2<f32>(o.x, -o.y)).rgb) * 0.0625;
+    acc = acc + bright(textureSample(b_tex, b_samp, uv - vec2<f32>(o.x, -o.y)).rgb) * 0.0625;
+    return vec4<f32>(acc * b_u.intensity, 0.0);
+}
+";
+
+/// Pipeline + bindings for the additive bloom pass.
+struct BloomState {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    uniform: wgpu::Buffer,
+    threshold: f32,
+}
+
+/// The threshold a pack asks for: an explicit `bloom` pass wins, else `emissive`.
+/// `PassKind` is the manifest-level kind (it carries no per-pass value), so the
+/// same default threshold 0.8 applies to both paths.
+fn bloom_threshold(effect: &Effect) -> Option<f32> {
+    let declares_bloom = effect.passes.as_ref().is_some_and(|passes| {
+        passes
+            .iter()
+            .any(|pass| pass.kind == sheen_core::graph::PassKind::Bloom)
+    });
+    if declares_bloom || effect.graph == sheen_core::GraphKind::Emissive {
+        return Some(0.8);
+    }
+    None
+}
+
+fn bloom_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("sheen.bloom.layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            texture_entry(1),
+            uniform_entry(2),
+        ],
+    })
+}
+
+fn build_bloom_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("sheen.bloom"),
+        source: wgpu::ShaderSource::Wgsl(format!("{FULLSCREEN_VS}{BLOOM_FS}").into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("sheen.bloom.pipeline_layout"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sheen.bloom.pipeline"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_bloom"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: FRAME_FORMAT,
+                // Additive: src (halo) + dst (original frame). Alpha keeps the
+                // original so the composite still composites correctly.
+                blend: Some(wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::Zero,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn build_bloom(device: &wgpu::Device, threshold: f32) -> BloomState {
+    let layout = bloom_layout(device);
+    let pipeline = build_bloom_pipeline(device, &layout);
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("sheen.bloom.sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("sheen.bloom.uniform"),
+        size: 16,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    BloomState {
+        pipeline,
+        layout,
+        sampler,
+        uniform,
+        threshold,
+    }
+}
+
+/// Copy the frame just written, then additively blend a thresholded, blurred
+/// halo back onto it. Allocates a small copy texture per call (bloom runs once
+/// per frame; the allocation is cheap next to the passes).
+fn run_bloom(renderer: &Renderer, write: usize) {
+    let Some(bloom) = &renderer.bloom else {
+        return;
+    };
+    let (w, h) = renderer.size;
+    let src = create_sampling_texture_handle(&renderer.device, w, h, "sheen.bloom.src");
+    let src_view = src.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let mut encoder = renderer
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("sheen.bloom.encoder"),
+        });
+    encoder.copy_texture_to_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &renderer.targets[write],
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyTextureInfo {
+            texture: &src,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    // ~12 px spread, threshold, intensity.
+    let texel_x = 12.0 / w as f32;
+    let texel_y = 12.0 / h as f32;
+    let bytes: Vec<u8> = [texel_x, texel_y, bloom.threshold, 0.9]
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    renderer.queue.write_buffer(&bloom.uniform, 0, &bytes);
+
+    let bind_group = renderer
+        .device
+        .create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sheen.bloom.bindings"),
+            layout: &bloom.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Sampler(&bloom.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&src_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: bloom.uniform.as_entire_binding(),
+                },
+            ],
+        });
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("sheen.bloom.pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &renderer.views[write],
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&bloom.pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+    renderer.queue.submit(Some(encoder.finish()));
 }
 
 #[cfg(test)]

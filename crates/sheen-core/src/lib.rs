@@ -31,6 +31,7 @@ pub mod graph;
 pub mod input;
 pub mod param;
 pub mod platform;
+pub mod scratch;
 pub mod uniform;
 
 pub use effect::{Effect, EffectRegistry, Manifest, PackError};
@@ -43,4 +44,5 @@ pub use platform::{
     RegionRect, RegionReport, RegionSemantics, RegionWindow, RegionWindowPlan, SeamReport,
     TargetWindow, WindowTarget, ZOrder,
 };
+pub use scratch::{ScratchDir, ScratchError, scratch_dir, sweep_stale};
 pub use uniform::{Encoding, UniformField, UniformLayout};

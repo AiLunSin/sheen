@@ -27,3 +27,7 @@ frame-*.png
 # OS junk
 .DS_Store
 Thumbs.db
+# Python / scratch
+__pycache__/
+*.pyc
+**/.sheen-tmp/

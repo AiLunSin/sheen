@@ -14,6 +14,7 @@ use sheen_core::{
     Effect, EffectRegistry, GraphKind, InputState, PackError, ParamKind, ParamSchema, ParamValue,
     RenderGraph, UniformLayout,
 };
+use sheen_gpu::bench::{BenchReport, BenchRequest, Scenario};
 use sheen_gpu::image::{Rgba, synthetic_desktop};
 use sheen_gpu::{PreviewRequest, RenderError};
 use std::path::{Path, PathBuf};
@@ -145,6 +146,8 @@ fn main() -> ExitCode {
         },
         Some("preview") => preview(&argv, json_mode),
         Some("run") => run(&argv, json_mode),
+        Some("bench") => bench_command(&argv, json_mode),
+        Some("pack") => pack(&argv, json_mode),
         Some("install") => match argument {
             Some(src) => install(src, json_mode),
             None => usage_error("install", "a pack directory", json_mode),
@@ -296,6 +299,24 @@ fn schema() -> ExitCode {
                     "--multi-window": "use one layered window per region (K<=4, measured seams); without it --region is refused with per_region_z"
                 },
                 "summary": "Run the transparent, click-through overlay through the same renderer as preview. `multi_window` reports per-region windows, seams, fps and the K cap; `gaps` reports what this run did not achieve."
+            },
+            {
+                "name": "bench",
+                "args": [],
+                "flags": {
+                    "--scenario": "preview|run|blur|all; default all",
+                    "--repeat": "timing samples per scenario; default 20"
+                },
+                "summary": "Run repeatable performance benchmarks (preview with/without the binding-3 blur, frame throughput) and report p50/p95; skips cleanly with `no_gpu_adapter` when there is no GPU."
+            },
+            {
+                "name": "pack",
+                "args": ["dir"],
+                "flags": {
+                    "-o|--out": "output .sheen path (default <dir>.sheen)",
+                    "--force": "overwrite an existing output"
+                },
+                "summary": "Archive a validated pack directory into a single .sheen (zip with manifest.json + effect.wgsl only). Round-trips through `install`."
             }
         ],
         "pack": {
@@ -367,6 +388,152 @@ fn schema() -> ExitCode {
     }));
 
     ExitCode::from(EXIT_OK)
+}
+
+// ---------------------------------------------------------------- bench
+
+/// `sheen bench [--scenario preview|run|blur|all] [--repeat N] [--json]`.
+fn bench_command(argv: &[String], json_mode: bool) -> ExitCode {
+    let mut scenario = "all".to_owned();
+    let mut repeat = sheen_gpu::bench::DEFAULT_REPEAT;
+    let mut i = 0;
+    while i < argv.len() {
+        match argv[i].as_str() {
+            "--scenario" => match argv.get(i + 1) {
+                Some(value) => {
+                    scenario = value.clone();
+                    i += 2;
+                }
+                None => {
+                    return usage_error("bench", "--scenario preview|run|blur|all", json_mode);
+                }
+            },
+            "--repeat" => match argv
+                .get(i + 1)
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|n| *n >= 1)
+            {
+                Some(value) => {
+                    repeat = value;
+                    i += 2;
+                }
+                None => return usage_error("bench", "--repeat <n> with n >= 1", json_mode),
+            },
+            _ => i += 1,
+        }
+    }
+
+    let scenarios = match scenario.as_str() {
+        "all" => vec![
+            Scenario::PreviewNoBlur,
+            Scenario::PreviewBlur,
+            Scenario::FrameThroughput,
+        ],
+        "preview" => vec![Scenario::PreviewNoBlur, Scenario::PreviewBlur],
+        "run" => vec![Scenario::FrameThroughput],
+        "blur" => vec![Scenario::PreviewBlur],
+        other => {
+            if json_mode {
+                emit(&json!({
+                    "ok": false,
+                    "error": {
+                        "code": "usage_error",
+                        "message": format!("unknown --scenario `{other}`"),
+                        "hint": "use preview, run, blur or all"
+                    }
+                }));
+            } else {
+                eprintln!("error: unknown --scenario `{other}` (use preview, run, blur or all)");
+            }
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
+
+    let report = sheen_gpu::bench::run_bench(&BenchRequest { scenarios, repeat });
+    if json_mode {
+        emit(&bench_json(&report));
+    } else {
+        bench_text(&report);
+    }
+    // Exceeding the red line is a warning, not a failure: benchmarks are not a
+    // blocking release gate yet (spec §4.1).
+    ExitCode::from(EXIT_OK)
+}
+
+/// Render a [`BenchReport`] as the stable `--json` shape.
+fn bench_json(report: &BenchReport) -> Value {
+    let scenarios: Vec<Value> = report
+        .results
+        .iter()
+        .map(|result| {
+            json!({
+                "name": result.name,
+                "p50_ms": result.p50_ms,
+                "p95_ms": result.p95_ms,
+                "samples": result.samples,
+                "threshold_ms": result.threshold_ms,
+                "over": result.over,
+                "note": result.note
+            })
+        })
+        .collect();
+    json!({
+        "ok": true,
+        "skipped": report.skipped,
+        "skip_code": report.skip_code,
+        "detail": report.detail,
+        "gpu": {
+            "adapter": report.adapter,
+            "backend": report.backend,
+            "software": report.software
+        },
+        "over": report.any_over(),
+        "scenarios": scenarios
+    })
+}
+
+/// Print a [`BenchReport`] as aligned text.
+fn bench_text(report: &BenchReport) {
+    if report.skipped {
+        println!(
+            "bench skipped: {}",
+            report.skip_code.as_deref().unwrap_or("unknown")
+        );
+        if let Some(detail) = &report.detail {
+            println!("  {detail}");
+        }
+        return;
+    }
+    println!(
+        "gpu {} · {} · {}",
+        report.adapter,
+        report.backend,
+        if report.software {
+            "software"
+        } else {
+            "hardware"
+        }
+    );
+    for result in &report.results {
+        let mark = if result.over { "  OVER" } else { "" };
+        let note = result
+            .note
+            .as_deref()
+            .map(|note| format!("  ({note})"))
+            .unwrap_or_default();
+        println!(
+            "  {:<18} p50 {:>8.1} ms  p95 {:>8.1} ms  n={}{}{}",
+            result.name, result.p50_ms, result.p95_ms, result.samples, note, mark
+        );
+        if result.over
+            && let Some(threshold) = result.threshold_ms
+        {
+            println!("      exceeded {threshold} ms red line (non-blocking)");
+        }
+    }
+    if report.any_over() {
+        println!("warning: a scenario exceeded its red line; this is non-blocking");
+    }
 }
 
 // ---------------------------------------------------------------- new
@@ -2421,6 +2588,195 @@ fn install(src: &str, json_mode: bool) -> ExitCode {
     }
 }
 
+/// Write `src` (a pack directory) to a `.sheen` (zip) at `out`.
+///
+/// The two files are validated first (loads the pack, compiles the shader), then
+/// written to a `.sheen.tmp` and renamed into place; a bad pack never produces a
+/// half-written archive.
+fn archive_pack(src: &Path, out: &Path, force: bool) -> Result<ArchiveMeta, InstallError> {
+    use std::io::Write;
+
+    let invalid = |message: String| {
+        InstallError {
+        code: "sheen_invalid",
+        message,
+        hint: "the source must be a pack directory with manifest.json + effect.wgsl, a valid id, and a compiling fs_main".into(),
+    }
+    };
+    let io = |context: String| InstallError {
+        code: "io_error",
+        message: context,
+        hint: "check read access on the pack and write access on the output path".into(),
+    };
+
+    // Validate before writing anything.
+    let effect =
+        Effect::from_dir(src).map_err(|err| invalid(format!("not a valid pack: {err}")))?;
+    if let Err(err) = sheen_gpu::shader::inspect(&effect.shader) {
+        return Err(invalid(format!("effect.wgsl does not compile: {err}")));
+    }
+    let id = effect.id.clone();
+
+    if out.exists() && !force {
+        return Err(InstallError {
+            code: "pack_exists",
+            message: format!("{} already exists", out.display()),
+            hint: "pass --force to overwrite it".into(),
+        });
+    }
+    if let Some(parent) = out.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| io(format!("cannot create {}: {err}", parent.display())))?;
+    }
+
+    let mut tmp = out.to_path_buf();
+    tmp.set_extension("sheen.tmp");
+    let _ = std::fs::remove_file(&tmp);
+
+    let mut entries: Vec<String> = Vec::new();
+    let mut writer = zip::ZipWriter::new(
+        std::fs::File::create(&tmp)
+            .map_err(|err| io(format!("cannot create {}: {err}", tmp.display())))?,
+    );
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let written = (|| -> Result<(), InstallError> {
+        for name in ["manifest.json", "effect.wgsl"] {
+            let bytes = std::fs::read(src.join(name))
+                .map_err(|err| io(format!("cannot read {name}: {err}")))?;
+            writer
+                .start_file(name, options)
+                .map_err(|err| io(format!("cannot add {name} to archive: {err}")))?;
+            writer
+                .write_all(&bytes)
+                .map_err(|err| io(format!("cannot write {name} to archive: {err}")))?;
+            entries.push(name.to_string());
+        }
+        writer
+            .finish()
+            .map_err(|err| io(format!("cannot finish archive: {err}")))?;
+        Ok(())
+    })();
+    if let Err(err) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+
+    if out.exists() {
+        std::fs::remove_file(out)
+            .map_err(|err| io(format!("cannot replace {}: {err}", out.display())))?;
+    }
+    std::fs::rename(&tmp, out).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp);
+        io(format!("cannot finalise archive: {err}"))
+    })?;
+
+    let bytes = std::fs::metadata(out).map(|meta| meta.len()).unwrap_or(0);
+    Ok(ArchiveMeta {
+        path: out.to_path_buf(),
+        id,
+        bytes,
+        entries,
+    })
+}
+
+/// What [`archive_pack`] produced.
+#[derive(Debug)]
+struct ArchiveMeta {
+    path: PathBuf,
+    id: String,
+    bytes: u64,
+    entries: Vec<String>,
+}
+
+/// `sheen pack <dir> [-o <out.sheen>] [--force] [--json]`.
+fn pack(argv: &[String], json_mode: bool) -> ExitCode {
+    let mut dir: Option<String> = None;
+    let mut out: Option<String> = None;
+    let mut force = false;
+    let mut saw_command = false;
+    let mut i = 0;
+    while i < argv.len() {
+        let token = argv[i].as_str();
+        if !saw_command && token == "pack" {
+            saw_command = true;
+            i += 1;
+            continue;
+        }
+        match token {
+            "-o" | "--out" => match argv.get(i + 1) {
+                Some(value) => {
+                    out = Some(value.clone());
+                    i += 2;
+                }
+                None => return usage_error("pack", "-o <out.sheen>", json_mode),
+            },
+            "--force" => {
+                force = true;
+                i += 1;
+            }
+            other if other.starts_with('-') => i += 1,
+            other => {
+                if dir.is_none() {
+                    dir = Some(other.to_string());
+                }
+                i += 1;
+            }
+        }
+    }
+    let Some(dir) = dir else {
+        return usage_error("pack", "a pack directory", json_mode);
+    };
+    let src = Path::new(&dir);
+    let out_path = match out {
+        Some(out) => PathBuf::from(out),
+        None => {
+            let name = src
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("pack");
+            PathBuf::from(format!("{name}.sheen"))
+        }
+    };
+    match archive_pack(src, &out_path, force) {
+        Ok(meta) => {
+            if json_mode {
+                emit(&json!({
+                    "ok": true,
+                    "path": rel(&meta.path),
+                    "id": meta.id,
+                    "bytes": meta.bytes,
+                    "entries": meta.entries
+                }));
+            } else {
+                println!(
+                    "packed {} → {} ({} bytes, {} files)",
+                    meta.id,
+                    rel(&meta.path),
+                    meta.bytes,
+                    meta.entries.len()
+                );
+                println!("  next: sheen install {}", rel(&meta.path));
+            }
+            ExitCode::from(EXIT_OK)
+        }
+        Err(err) => {
+            if json_mode {
+                emit(&json!({
+                    "ok": false,
+                    "error": { "code": err.code, "message": err.message, "hint": err.hint }
+                }));
+            } else {
+                eprintln!("error: {}", err.message);
+                eprintln!("hint:  {}", err.hint);
+            }
+            ExitCode::from(EXIT_INVALID)
+        }
+    }
+}
+
 /// A failed install, with the same `code`/`message`/`hint` shape as every other
 /// error so callers can branch on it.
 #[derive(Debug)]
@@ -2429,9 +2785,6 @@ struct InstallError {
     message: String,
     hint: String,
 }
-
-/// Distinguishes concurrent extractions of same-named archives in one process.
-static EXTRACT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn install_package(root: &Path, src: &Path) -> Result<String, InstallError> {
     let invalid = |message: String| {
@@ -2443,26 +2796,25 @@ fn install_package(root: &Path, src: &Path) -> Result<String, InstallError> {
     };
 
     // A `.sheen` single-file package is a zip; a directory is used directly. A zip
-    // is extracted into a temp dir first so the rest of the path is uniform.
+    // is extracted into a scratch directory first so the rest of the path is uniform.
     let extracted = if src.is_dir() {
         None
     } else {
-        let dir = std::env::temp_dir().join(format!(
-            "sheen-extract-{}-{}-{}",
-            std::process::id(),
-            src.file_stem().and_then(|s| s.to_str()).unwrap_or("pack"),
-            EXTRACT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|err| InstallError {
+        // A single central entry point picks a writable scratch directory and
+        // removes it on drop. If the system temp directory is locked down, it
+        // falls back through other candidates instead of failing the install.
+        let scratch = sheen_core::scratch_dir("extract").map_err(|err| InstallError {
             code: "io_error",
             message: format!("cannot stage extraction: {err}"),
-            hint: "check the temp directory".into(),
+            hint: "set SHEEN_SCRATCH_DIR to a writable directory".into(),
         })?;
-        extract_sheen(src, &dir).map_err(&invalid)?;
-        Some(dir)
+        extract_sheen(src, scratch.path()).map_err(&invalid)?;
+        Some(scratch)
     };
-    let source = extracted.clone().unwrap_or_else(|| src.to_path_buf());
+    let source = match &extracted {
+        Some(scratch) => scratch.path().to_path_buf(),
+        None => src.to_path_buf(),
+    };
 
     // Validate the resolved pack fully (loads it, compiles the shader) before
     // touching the destination.
@@ -2506,9 +2858,7 @@ fn install_package(root: &Path, src: &Path) -> Result<String, InstallError> {
         Ok(id)
     })();
 
-    if let Some(dir) = extracted {
-        let _ = std::fs::remove_dir_all(dir);
-    }
+    // `extracted` (if any) drops here, removing its scratch directory.
     result
 }
 
@@ -2987,10 +3337,11 @@ mod tests {
     }
 
     fn temp_pack_root(tag: &str) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!("sheen-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        root
+        // Goes through the shared scratch entry point so the test no longer
+        // depends on the system temp directory being writable.
+        sheen_core::scratch_dir(tag)
+            .expect("a writable scratch directory for the test")
+            .into_path()
     }
 
     #[test]
@@ -3034,6 +3385,41 @@ mod tests {
         assert_eq!(id, "goodpack");
         assert!(packs.join("goodpack").join("manifest.json").exists());
         assert!(packs.join("goodpack").join("effect.wgsl").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pack_then_install_roundtrip() {
+        let root = temp_pack_root("pack-roundtrip");
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("manifest.json"),
+            r#"{"id":"roundpak","name":"Round","description":"","params":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("effect.wgsl"),
+            "@fragment\nfn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv.x, uv.y, 0.0, 1.0); }\n",
+        )
+        .unwrap();
+
+        let out = root.join("round.sheen");
+        let meta = archive_pack(&src, &out, false).unwrap();
+        assert_eq!(meta.id, "roundpak");
+        assert_eq!(meta.entries, ["manifest.json", "effect.wgsl"]);
+        assert!(out.exists());
+
+        // A second archive to the same path is refused without --force.
+        let err = archive_pack(&src, &out, false).unwrap_err();
+        assert_eq!(err.code, "pack_exists");
+
+        // The archive round-trips through install.
+        let packs = root.join("packs");
+        let id = install_package(&packs, &out).unwrap();
+        assert_eq!(id, "roundpak");
+        assert!(packs.join("roundpak").join("manifest.json").exists());
+        assert!(packs.join("roundpak").join("effect.wgsl").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -53,12 +53,14 @@
     clippy::missing_panics_doc
 )]
 
+pub mod bench;
 pub mod image;
 pub mod preview;
 pub mod renderer;
 pub mod shader;
 pub mod status;
 
+pub use bench::{BenchReport, BenchRequest, Scenario, ScenarioResult, run_bench};
 pub use image::{ImageError, Rgba};
 pub use preview::{PreviewOutput, PreviewRequest};
 pub use renderer::{RenderError, Renderer, RendererSetup, ResizeOutcome};

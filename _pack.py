@@ -1,16 +1,52 @@
+"""Package Sheen Studio into lite and full release zips.
+
+The version comes from the single source of truth: the `[workspace.package]`
+version in `Cargo.toml`. Bump it there and re-run; never hard-code a version
+here. If the release binaries are missing the script fails before writing
+anything, so it can never ship an empty or partial package.
+"""
 import os
+import re
+import sys
 import zipfile
 
 ROOT = os.getcwd()
 OUT = os.path.join(ROOT, "dist-packages")
+
+
+def workspace_version(cargo_toml=os.path.join(ROOT, "Cargo.toml")):
+    """Read the version under `[workspace.package]` from Cargo.toml."""
+    with open(cargo_toml, encoding="utf-8") as handle:
+        text = handle.read()
+    section = re.search(r"\[workspace\.package\](.*?)(?:\n\[|\Z)", text, re.S)
+    if not section:
+        sys.exit("cannot find [workspace.package] in Cargo.toml")
+    match = re.search(r'^\s*version\s*=\s*"([^"]+)"', section.group(1), re.M)
+    if not match:
+        sys.exit("cannot find version under [workspace.package] in Cargo.toml")
+    return match.group(1)
+
+
+VERSION = workspace_version()
+
+binaries = ["target/release/sheen-studio.exe", "target/release/sheen.exe"]
+
+# Fail fast, with the fix, before creating anything.
+missing = [path for path in binaries if not os.path.isfile(os.path.join(ROOT, path))]
+if missing:
+    sys.exit(
+        "missing release binaries: "
+        + ", ".join(missing)
+        + "\nrun `cargo build --release` first"
+    )
+
 os.makedirs(OUT, exist_ok=True)
-VERSION = "0.1.3"
 
 lite_zip = os.path.join(OUT, f"sheen-studio-lite-{VERSION}.zip")
 full_zip = os.path.join(OUT, f"sheen-studio-full-{VERSION}.zip")
 
-lite_readme = """Sheen Studio 0.1.3
-==================
+lite_readme = f"""Sheen Studio {VERSION}
+=================================
 
 双击 sheen-studio.exe 即可打开工作室，不需要安装 Rust / Node / 命令行。
 
@@ -32,8 +68,6 @@ lite_readme = """Sheen Studio 0.1.3
   配置：%APPDATA%\\Sheen Studio\\config.json
   凭据：Windows 凭据管理器 target = sheen-studio/llm-api-key
 """
-
-binaries = ["target/release/sheen-studio.exe", "target/release/sheen.exe"]
 
 with zipfile.ZipFile(lite_zip, "w", zipfile.ZIP_DEFLATED) as archive:
     for path in binaries:

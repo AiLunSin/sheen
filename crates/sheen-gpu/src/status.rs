@@ -46,12 +46,12 @@ pub fn pass_status(pass: Pass) -> PassStatus {
             note: "no host pass: refraction happens inside the shader",
         },
         Pass::Blur { .. } => PassStatus {
-            implemented: false,
-            note: "approximated: a CPU box blur feeds binding 3, and only when a shader reads it",
+            implemented: true,
+            note: "host-side: a GPU separable gaussian fills binding 3, only when a shader reads it (CPU box blur is the fallback)",
         },
         Pass::Bloom { .. } => PassStatus {
-            implemented: false,
-            note: "no bloom chain yet: emissive packs do their own glow",
+            implemented: true,
+            note: "host-side: an additive thresholded blur adds a halo for emissive or bloom-declaring packs",
         },
         Pass::Lighting => PassStatus {
             implemented: false,
@@ -199,14 +199,16 @@ mod tests {
     fn only_the_real_host_passes_are_real() {
         // The claim `plan` publishes. If a pass becomes real, this test has to
         // change — which is the point: it is the line between intent and fact.
-        // `capture` became real when the GDI session landed; `blur`/`bloom` and
-        // the shader-resident stages are still declarations.
+        // `capture` became real when the GDI session landed; `blur` became
+        // host-side when the GPU separable blur replaced the CPU box blur;
+        // `bloom` became host-side when the additive halo landed; the remaining
+        // shader-resident stages are still declarations.
         let real: Vec<&str> = catalog()
             .into_iter()
             .filter(|p| pass_status(*p).implemented)
             .map(pass_name)
             .collect();
-        assert_eq!(real, ["feedback", "capture", "composite"]);
+        assert_eq!(real, ["feedback", "capture", "blur", "bloom", "composite"]);
     }
 
     #[test]
@@ -226,13 +228,15 @@ mod tests {
     }
 
     #[test]
-    fn a_refractive_pack_gets_two_real_passes_out_of_six() {
-        // The concrete number an author should see for `rain`: capture and
-        // composite run; the other four stages live inside the shader. "6 passes"
-        // reads like six stages of work, so the split must be visible.
+    fn a_refractive_pack_gets_three_real_passes_out_of_six() {
+        // The concrete number an author should see for `rain`: capture, blur and
+        // composite are host capabilities; the other three stages live inside the
+        // shader. "6 passes" reads like six stages of work, so the split must be
+        // visible. (`blur` counts as an implemented capability even though it is
+        // only built when a shader reads binding 3.)
         let graph = RenderGraph::for_kind(GraphKind::Refractive);
         assert_eq!(graph.passes().len(), 6);
-        assert_eq!(implemented_count(graph.passes()), 2);
+        assert_eq!(implemented_count(graph.passes()), 3);
     }
 
     #[test]

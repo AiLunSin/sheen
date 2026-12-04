@@ -580,9 +580,9 @@ mod hot_reload_tests {
     fn pack_mtime_sees_watched_files() {
         // The polling hot-reload needs a stable signal: no files -> None, a
         // present manifest/effect -> Some(mtime).
-        let dir = std::env::temp_dir().join(format!("sheen-mtime-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = sheen_core::scratch_dir("mtime")
+            .expect("a writable scratch directory for the test")
+            .into_path();
         assert!(pack_mtime(&dir).is_none());
         std::fs::write(dir.join("effect.wgsl"), "// x").unwrap();
         assert!(pack_mtime(&dir).is_some());
